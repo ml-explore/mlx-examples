@@ -50,12 +50,14 @@ def _get_end(segments: List[dict]) -> Optional[float]:
 class ModelHolder:
     model = None
     model_path = None
+    dtype = None
 
     @classmethod
     def get_model(cls, model_path: str, dtype: mx.Dtype):
-        if cls.model is None or model_path != cls.model_path:
+        if cls.model is None or model_path != cls.model_path or dtype != cls.dtype:
             cls.model = load_model(model_path, dtype=dtype)
             cls.model_path = model_path
+            cls.dtype = dtype
         return cls.model
 
 
