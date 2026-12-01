@@ -15,6 +15,7 @@ import numpy as np
 import torch
 from convert import convert, load_torch_model, quantize
 from mlx.utils import tree_flatten
+from mlx_whisper.transcribe import ModelHolder
 
 MODEL_NAME = "tiny"
 MLX_FP32_MODEL_PATH = "mlx_models/tiny_fp32"
@@ -196,6 +197,20 @@ class TestWhisper(unittest.TestCase):
                 "had buoyed so long in secret and bravely stretched on alone."
             ),
         )
+
+    def test_transcribe_switch_precision(self):
+        ModelHolder.model = None
+        self.addCleanup(setattr, ModelHolder, "model", None)
+        for fp16 in (False, True):
+            with self.subTest(fp16=fp16):
+                result = mlx_whisper.transcribe(
+                    TEST_AUDIO,
+                    path_or_hf_repo=MLX_FP16_MODEL_PATH,
+                    language="en",
+                    fp16=fp16,
+                    temperature=0,
+                )
+                self.assertTrue(result["text"].strip())
 
     def test_transcribe_alice(self):
         audio_file = os.path.join(
