@@ -440,6 +440,44 @@ class TestWhisper(unittest.TestCase):
         check_words(result["segments"][0]["words"], expected_0)
 
 
+class TestTimestampRules(unittest.TestCase):
+    def setUp(self):
+        self.tokenizer = mlx_whisper.tokenizer.get_tokenizer(multilingual=True)
+        self.prefix = list(self.tokenizer.sot_sequence)
+        self.rules = decoding.ApplyTimestampRules(
+            self.tokenizer, len(self.prefix), max_initial_timestamp_index=50
+        )
+        self.n_vocab = self.tokenizer.timestamp_begin + 1501
+
+    def masked_timestamps(self, sampled):
+        tokens = mx.array([self.prefix + sampled])
+        logits = mx.zeros((1, self.n_vocab))
+        mask = np.array(self.rules.apply(logits, tokens))[0]
+        begin = self.tokenizer.timestamp_begin
+        return np.isneginf(mask[begin:])
+
+    def test_timestamps_do_not_decrease(self):
+        begin = self.tokenizer.timestamp_begin
+        # <|0.10|> text <|0.20|>: the next segment may start at 0.20 but not before
+        masked = self.masked_timestamps([begin + 5, 1000, begin + 10])
+        self.assertTrue(masked[:10].all())
+        self.assertFalse(masked[10:].any())
+
+    def test_segment_has_nonzero_length(self):
+        begin = self.tokenizer.timestamp_begin
+        # <|0.10|> text <|0.20|><|0.40|> text: the segment opened at 0.40 must end after it
+        masked = self.masked_timestamps([begin + 5, 1000, begin + 10, begin + 20, 1000])
+        self.assertTrue(masked[:21].all())
+        self.assertFalse(masked[21:].any())
+
+    def test_segment_opened_at_zero_has_nonzero_length(self):
+        begin = self.tokenizer.timestamp_begin
+        # <|0.00|> text: the segment must end after 0.00
+        masked = self.masked_timestamps([begin, 1000])
+        self.assertTrue(masked[:1].all())
+        self.assertFalse(masked[1:].any())
+
+
 class TestAudio(unittest.TestCase):
     def test_load(self):
         data = audio.load_audio(TEST_AUDIO)
