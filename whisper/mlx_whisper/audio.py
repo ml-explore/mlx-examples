@@ -21,17 +21,22 @@ FRAMES_PER_SECOND = SAMPLE_RATE // HOP_LENGTH  # 10ms per audio frame
 TOKENS_PER_SECOND = SAMPLE_RATE // N_SAMPLES_PER_TOKEN  # 20ms per audio token
 
 
-def load_audio(file: str = Optional[str], sr: int = SAMPLE_RATE, from_stdin=False):
+def load_audio(
+    file: Optional[str] = None, sr: int = SAMPLE_RATE, from_stdin: bool = False
+):
     """
     Open an audio file and read as mono waveform, resampling as necessary
 
     Parameters
     ----------
-    file: str
-        The audio file to open
+    file: Optional[str]
+        The audio file to open, required unless from_stdin is True
 
     sr: int
         The sample rate to resample the audio if necessary
+
+    from_stdin: bool
+        Read the audio from stdin instead of a file
 
     Returns
     -------
@@ -42,6 +47,8 @@ def load_audio(file: str = Optional[str], sr: int = SAMPLE_RATE, from_stdin=Fals
     # and resampling as necessary. Requires the ffmpeg CLI in PATH.
     if from_stdin:
         cmd = ["ffmpeg", "-i", "pipe:0"]
+    elif file is None:
+        raise ValueError("load_audio requires a file unless from_stdin=True")
     else:
         cmd = ["ffmpeg", "-nostdin", "-i", file]
 
