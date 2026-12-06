@@ -224,28 +224,23 @@ class Attention(nn.Module):
 
     def __call__(self, x: mx.array) -> mx.array:
         B, H, W, _ = x.shape
-        # qkv with shape (3, B, nHead, H * W, C)
+        # q, k, v with shape (B, nHead, H * W, C)
         qkv = (
             self.qkv(x)
             .reshape(B, H * W, 3, self.num_heads, -1)
             .transpose(2, 0, 3, 1, 4)
         )
-
-        # q, k, v with shape (B * nHead, H * W, C)
-        qkv = qkv.reshape(3, B * self.num_heads, H * W, -1)
         q, k, v = qkv[0], qkv[1], qkv[2]
 
-        attn = (q * self.scale) @ k.transpose(0, 2, 1)
-
+        mask = None
         if self.use_rel_pos:
-            attn = add_decomposed_rel_pos(
-                attn, q, self.rel_pos_h, self.rel_pos_w, (H, W), (H, W)
+            mask = get_decomposed_rel_pos(
+                q, self.rel_pos_h, self.rel_pos_w, (H, W), (H, W)
             )
 
-        attn = mx.softmax(attn, axis=-1)
+        x = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask=mask)
         x = (
-            (attn @ v)
-            .reshape(B, self.num_heads, H, W, -1)
+            x.reshape(B, self.num_heads, H, W, -1)
             .transpose(0, 2, 3, 1, 4)
             .reshape(B, H, W, -1)
         )
@@ -344,9 +339,8 @@ def get_rel_pos(q_size: int, k_size: int, rel_pos: mx.array) -> mx.array:
     return rel_pos_resized[relative_coords.astype(mx.int64)]
 
 
-def add_decomposed_rel_pos(
-    attn,
-    q,
+def get_decomposed_rel_pos(
+    q: mx.array,
     rel_pos_h: mx.array,
     rel_pos_w: mx.array,
     q_size: Tuple[int, int],
@@ -356,23 +350,23 @@ def add_decomposed_rel_pos(
     Calculate decomposed Relative Positional Embeddings from :paper:`mvitv2`.
     https://github.com/facebookresearch/mvit/blob/19786631e330df9f3622e5402b4a419a263a2c80/mvit/models/attention.py   # noqa B950
     Args:
-        attn (mx.array): attention map.
-        q (mx.array): query q in the attention layer with shape (B, q_h * q_w, C).
+        q (mx.array): query q in the attention layer with shape (B, nHead, q_h * q_w, C).
         rel_pos_h (mx.array): relative position embeddings (Lh, C) for height axis.
         rel_pos_w (mx.array): relative position embeddings (Lw, C) for width axis.
         q_size (Tuple): spatial sequence size of query q with (q_h, q_w).
         k_size (Tuple): spatial sequence size of key k with (k_h, k_w).
 
     Returns:
-        attn (mx.array): attention map with added relative positional embeddings.
+        bias (mx.array): additive attention bias with shape
+            (B, nHead, q_h * q_w, k_h * k_w).
     """
     q_h, q_w = q_size
     k_h, k_w = k_size
     Rh = get_rel_pos(q_h, k_h, rel_pos_h)
     Rw = get_rel_pos(q_w, k_w, rel_pos_w)
 
-    B, _, dim = q.shape
-    r_q = q.reshape(B, q_h, q_w, dim)
+    B, n_heads, _, dim = q.shape
+    r_q = q.reshape(B * n_heads, q_h, q_w, dim)
 
     # TODO: replace mx.einsum when its ready
     # workaround for these einsum computations
@@ -381,13 +375,8 @@ def add_decomposed_rel_pos(
     rel_h = r_q @ Rh.transpose(0, 2, 1)
     rel_w = (r_q.transpose(0, 2, 1, 3) @ Rw.transpose(0, 2, 1)).transpose(0, 2, 1, 3)
 
-    attn = (
-        attn.reshape(B, q_h, q_w, k_h, k_w)
-        + rel_h[:, :, :, :, None]
-        + rel_w[:, :, :, None, :]
-    ).reshape(B, q_h * q_w, k_h * k_w)
-
-    return attn
+    bias = rel_h[:, :, :, :, None] + rel_w[:, :, :, None, :]
+    return bias.reshape(B, n_heads, q_h * q_w, k_h * k_w)
 
 
 class PatchEmbed(nn.Module):
