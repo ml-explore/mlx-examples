@@ -223,12 +223,11 @@ class Attention(nn.Module):
 
         # Attention
         _, _, _, c_per_head = q.shape
-        attn = q @ k.transpose(0, 1, 3, 2)  # B x N_heads x N_tokens x N_tokens
-        attn = attn / math.sqrt(c_per_head)
-        attn = mx.softmax(attn, axis=-1)
+        out = mx.fast.scaled_dot_product_attention(
+            q, k, v, scale=1 / math.sqrt(c_per_head)
+        )
 
         # Get output
-        out = attn @ v
         out = self._recombine_heads(out)
         out = self.out_proj(out)
 
