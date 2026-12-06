@@ -5,6 +5,7 @@ import os
 import unittest
 from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import mlx.core as mx
 import mlx_whisper
@@ -448,6 +449,17 @@ class TestAudio(unittest.TestCase):
         self.assertTrue(data.shape, (n,))
         self.assertTrue(data.dtype, np.float32)
         self.assertTrue(data_8k.shape, (n // 2,))
+
+    def test_load_without_file_raises(self):
+        with self.assertRaises(ValueError):
+            audio.load_audio()
+
+    def test_load_from_stdin(self):
+        pcm = np.array([0, 16384, -16384], dtype=np.int16).tobytes()
+        with patch.object(audio, "run", return_value=Mock(stdout=pcm)) as run:
+            data = audio.load_audio(from_stdin=True)
+        self.assertIn("pipe:0", run.call_args.args[0])
+        self.assertEqual(data.tolist(), [0.0, 0.5, -0.5])
 
     def test_pad(self):
         data = audio.load_audio(TEST_AUDIO)
