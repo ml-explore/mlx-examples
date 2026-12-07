@@ -1,10 +1,15 @@
 # Copyright © 2023-2024 Apple Inc.
 
+import io
 import json
 import os
+import runpy
+import sys
 import unittest
+from contextlib import ExitStack, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import mlx.core as mx
 import mlx_whisper
@@ -458,6 +463,47 @@ class TestAudio(unittest.TestCase):
         mels = audio.log_mel_spectrogram(TEST_AUDIO)
         self.assertTrue(mels.shape, [80, 400])
         self.assertTrue(mels.dtype, mx.float32)
+
+
+class TestBenchmark(unittest.TestCase):
+    def test_feature_timing_uses_model_mel_bins(self):
+        models = [Mock(), Mock()]
+        for model, n_mels in zip(models, (80, 128)):
+            model.dims.n_mels = n_mels
+            model.return_value = mx.zeros((1, 1, 1))
+
+        output = io.StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch.object(sys, "argv", ["benchmark.py", "--models", "tiny,large-v3"])
+            )
+            stack.enter_context(
+                patch.object(load_models, "load_model", side_effect=models)
+            )
+            stack.enter_context(
+                patch.object(audio, "load_audio", return_value=mx.zeros((1,)))
+            )
+            stack.enter_context(patch.object(audio, "pad_or_trim"))
+            mel_spec = stack.enter_context(
+                patch.object(
+                    audio,
+                    "log_mel_spectrogram",
+                    side_effect=lambda data, n: mx.zeros((1, n)),
+                )
+            )
+            stack.enter_context(patch.object(decoding, "decode"))
+            stack.enter_context(patch.object(mlx_whisper, "transcribe"))
+            stack.enter_context(redirect_stdout(output))
+            runpy.run_path(
+                str(Path(__file__).with_name("benchmark.py")), run_name="__main__"
+            )
+
+        mel_bins = [call.args[1] for call in mel_spec.call_args_list]
+        self.assertGreater(mel_bins.count(80), 1)
+        self.assertEqual(mel_bins.count(80), mel_bins.count(128))
+        self.assertEqual(set(mel_bins), {80, 128})
+        self.assertIn("Feature time (80 mel bins)", output.getvalue())
+        self.assertIn("Feature time (128 mel bins)", output.getvalue())
 
 
 if __name__ == "__main__":

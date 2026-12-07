@@ -71,9 +71,6 @@ if __name__ == "__main__":
 
     print("Selected models:", models)
 
-    feat_time = timer(feats)
-    print(f"\nFeature time {feat_time:.3f}")
-
     for model_name in models:
         model_path = f"mlx-community/whisper-{model_name}-mlx"
         print(f"\nModel: {model_name.upper()}")
@@ -111,6 +108,8 @@ if __name__ == "__main__":
             mx.int32,
         )[None]
         model = load_models.load_model(path_or_hf_repo=model_path, dtype=mx.float16)
+        feat_time = timer(feats, model.dims.n_mels)
+        print(f"Feature time ({model.dims.n_mels} mel bins) {feat_time:.3f}")
         mels = feats(model.dims.n_mels)[None].astype(mx.float16)
         model_forward_time = timer(model_forward, model, mels, tokens)
         print(f"Model forward time {model_forward_time:.3f}")
