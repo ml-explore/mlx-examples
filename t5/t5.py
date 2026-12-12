@@ -171,12 +171,9 @@ class DenseActivation(nn.Module):
     def __init__(self, config):
         super().__init__()
         mlp_dims = config.d_ff or config.d_model * 4
-        self.gated = hasattr(config, "feed_forward_proj")
-        activation = (
-            "relu"
-            if not self.gated
-            else config.feed_forward_proj.removeprefix("gated-")
-        )
+        projection = getattr(config, "feed_forward_proj", "relu")
+        self.gated = projection.startswith("gated-")
+        activation = projection.removeprefix("gated-")
         if self.gated:
             self.wi_0 = nn.Linear(config.d_model, mlp_dims, bias=False)
             self.wi_1 = nn.Linear(config.d_model, mlp_dims, bias=False)
