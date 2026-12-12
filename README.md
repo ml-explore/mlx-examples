@@ -24,6 +24,7 @@ package for LLMs with MLX.
   - [FLUX](flux)
   - [Stable Diffusion or SDXL](stable_diffusion)
 - Image classification using [ResNets on CIFAR-10](cifar).
+- ImageNet classification using a [pretrained ResNet-18](imagenet).
 - Convolutional variational autoencoder [(CVAE) on MNIST](cvae).
 
 ### Video Models
