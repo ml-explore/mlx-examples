@@ -1,5 +1,6 @@
 # Copyright © 2023 Apple Inc.
 
+import threading
 import zlib
 from dataclasses import dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
@@ -114,6 +115,7 @@ class DecodingOptions:
 
     # implementation details
     fp16: bool = True  # use fp16 for most of the calculation
+    cancel_event: Optional[threading.Event] = None
 
 
 @dataclass(frozen=True)
@@ -600,6 +602,11 @@ class DecodingTask:
         mx.async_eval(completed, tokens, sum_logprobs, no_speech_probs)
 
         for i in range(1, self.sample_len):
+            if (
+                self.options.cancel_event is not None
+                and self.options.cancel_event.is_set()
+            ):
+                raise TimeoutError("Whisper decoding cancelled via cancel_event")
             inputs = tokens[:, -1:]
             if tokens.shape[-1] > self.n_ctx:
                 break
