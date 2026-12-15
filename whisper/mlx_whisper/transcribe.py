@@ -535,6 +535,8 @@ def transcribe(
 
                 # update progress bar
                 pbar.update(min(content_frames, seek) - previous_seek)
+                # Release intermediate Metal buffers between windows to avoid OOM on long audio.
+                mx.clear_cache()
 
     return dict(
         text=tokenizer.decode(all_tokens[len(initial_prompt_tokens) :]),
