@@ -283,6 +283,139 @@ class GreedyDecoder(TokenDecoder):
         return tokens, sum_logprobs
 
 
+class BeamSearchDecoder(TokenDecoder):
+    def __init__(
+        self,
+        beam_size: int,
+        eot: int,
+        inference: Inference,
+        patience: Optional[float] = None,
+    ):
+        self.beam_size = beam_size
+        self.eot = eot
+        self.inference = inference
+        self.patience = patience or 1.0
+        self.max_candidates: int = round(beam_size * self.patience)
+        self.finished_sequences = None
+
+        assert (
+            self.max_candidates > 0
+        ), f"Invalid beam size ({beam_size}) or patience ({patience})"
+
+    def reset(self):
+        self.finished_sequences = None
+
+    def update(
+        self, tokens: mx.array, logits: mx.array, sum_logprobs: mx.array
+    ) -> Tuple[mx.array, bool, mx.array]:
+        if tokens.shape[0] % self.beam_size != 0:
+            raise ValueError(f"{tokens.shape}[0] % {self.beam_size} != 0")
+
+        n_audio = tokens.shape[0] // self.beam_size
+        if self.finished_sequences is None:
+            self.finished_sequences = [{} for _ in range(n_audio)]
+
+        logprobs = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+        mx.eval(tokens, logprobs, sum_logprobs)
+        tokens_list = tokens.tolist()
+        logprobs_np = np.array(logprobs)
+        sum_logprobs_list = sum_logprobs.tolist()
+
+        next_tokens = []
+        source_indices = []
+        finished_flags = []
+
+        for i in range(n_audio):
+            scores_offset = i * self.beam_size
+            finished = self.finished_sequences[i]
+
+            sources = {}
+            for k in range(self.beam_size):
+                idx = scores_offset + k
+                prefix = tuple(tokens_list[idx])
+                row_lp = logprobs_np[idx]
+                base_score = sum_logprobs_list[idx]
+                # Top-(beam_size + 1) candidates per beam match openai/whisper beam search.
+                top_k = min(self.beam_size + 1, row_lp.shape[-1])
+                top_ids = np.argpartition(row_lp, -top_k)[-top_k:]
+                for tok in top_ids:
+                    tok_int = int(tok)
+                    cand = prefix + (tok_int,)
+                    cand_score = base_score + float(row_lp[tok_int])
+                    if cand not in sources or cand_score > sources[cand][0]:
+                        sources[cand] = (cand_score, idx)
+
+            saved = 0
+            new_prefixes = []
+            new_scores = []
+            for seq, (score, src_idx) in sorted(
+                sources.items(), key=lambda kv: kv[1][0], reverse=True
+            ):
+                if seq[-1] == self.eot:
+                    finished[seq] = score
+                else:
+                    new_prefixes.append(list(seq))
+                    new_scores.append(score)
+                    source_indices.append(src_idx)
+                    saved += 1
+                    if saved == self.beam_size:
+                        break
+
+            # Fallback if all top candidates hit EOT before beam_size active beams are filled.
+            while len(new_prefixes) < self.beam_size:
+                last_seq = new_prefixes[-1] if new_prefixes else tokens_list[scores_offset] + [self.eot]
+                new_prefixes.append(last_seq)
+                new_scores.append(-np.inf)
+                source_indices.append(scores_offset)
+
+            next_tokens.extend(new_prefixes)
+            sum_logprobs_list[scores_offset : scores_offset + self.beam_size] = new_scores
+            finished_flags.append(len(finished) >= self.max_candidates)
+
+        self.inference.rearrange_kv_cache(source_indices)
+        completed = all(finished_flags)
+        return (
+            mx.array(next_tokens, dtype=tokens.dtype),
+            completed,
+            mx.array(sum_logprobs_list, dtype=sum_logprobs.dtype),
+        )
+
+    def finalize(self, tokens: mx.array, sum_logprobs: mx.array):
+        n_audio = tokens.shape[0]
+        mx.eval(tokens, sum_logprobs)
+        tokens_list = tokens.tolist()
+        sum_logprobs_list = sum_logprobs.tolist()
+
+        # Pad all finished sequences to a uniform length, falling back to live beams if needed.
+        final_seqs = []
+        final_scores = []
+        max_len = 0
+        for i in range(n_audio):
+            finished = self.finished_sequences[i] if self.finished_sequences else {}
+            if len(finished) < self.beam_size:
+                for k in range(self.beam_size):
+                    seq = tuple(tokens_list[i][k]) + (self.eot,)
+                    if seq not in finished:
+                        finished[seq] = sum_logprobs_list[i][k]
+            ranked = sorted(finished.items(), key=lambda kv: kv[1], reverse=True)[
+                : self.beam_size
+            ]
+            seqs = [list(seq) for seq, _ in ranked]
+            scores = [score for _, score in ranked]
+            max_len = max(max_len, max(len(s) for s in seqs))
+            final_seqs.append(seqs)
+            final_scores.append(scores)
+
+        padded = [
+            [s + [self.eot] * (max_len - len(s)) for s in seqs]
+            for seqs in final_seqs
+        ]
+        return (
+            mx.array(padded, dtype=tokens.dtype),
+            mx.array(final_scores, dtype=sum_logprobs.dtype),
+        )
+
+
 class LogitFilter:
     def apply(self, logits: mx.array, tokens: mx.array) -> mx.array:
         """Apply any filtering or masking to logits
@@ -434,7 +567,9 @@ class DecodingTask:
 
         # decoder: implements how to select the next tokens, given the autoregressive distribution
         if options.beam_size is not None:
-            raise NotImplementedError("Beam search decoder is not yet implemented")
+            self.decoder = BeamSearchDecoder(
+                options.beam_size, tokenizer.eot, self.inference, options.patience
+            )
         else:
             self.decoder = GreedyDecoder(options.temperature, tokenizer.eot)
 
