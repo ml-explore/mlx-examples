@@ -70,6 +70,7 @@ def transcribe(
     no_speech_threshold: Optional[float] = 0.6,
     condition_on_previous_text: bool = True,
     initial_prompt: Optional[str] = None,
+    carry_initial_prompt: bool = False,
     word_timestamps: bool = False,
     prepend_punctuations: str = "\"'“¿([{-",
     append_punctuations: str = "\"'.。,，!！?？:：”)]}、",
@@ -125,6 +126,10 @@ def transcribe(
         Optional text to provide as a prompt for the first window. This can be used to provide, or
         "prompt-engineer" a context for transcription, e.g. custom vocabularies or proper nouns
         to make it more likely to predict those word correctly.
+
+    carry_initial_prompt: bool
+        If True, prepend `initial_prompt` to every decoding window (including after prompt resets),
+        rather than only the first window.
 
     decode_options: dict
         Keyword arguments to construct `DecodingOptions` instances
@@ -293,7 +298,21 @@ def transcribe(
                 segment_duration = segment_size * HOP_LENGTH / SAMPLE_RATE
                 mel_segment = pad_or_trim(mel_segment, N_FRAMES, axis=-2).astype(dtype)
 
-                decode_options["prompt"] = all_tokens[prompt_reset_since:]
+                if carry_initial_prompt:
+                    max_prompt_tokens = max(
+                        0, model.dims.n_text_ctx // 2 - 1 - len(initial_prompt_tokens)
+                    )
+                    prompt_tokens = all_tokens[
+                        max(prompt_reset_since, len(initial_prompt_tokens)) :
+                    ]
+                    prompt_tokens = (
+                        prompt_tokens[-max_prompt_tokens:]
+                        if max_prompt_tokens > 0
+                        else []
+                    )
+                    decode_options["prompt"] = initial_prompt_tokens + prompt_tokens
+                else:
+                    decode_options["prompt"] = all_tokens[prompt_reset_since:]
                 result: DecodingResult = decode_with_fallback(mel_segment)
 
                 tokens = np.array(result.tokens)
