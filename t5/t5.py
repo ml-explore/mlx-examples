@@ -37,9 +37,30 @@ class Tokenizer:
             )["input_ids"]
         )
 
-    def decode(self, t: List[int], with_sep: bool = True) -> str:
-        tokens = self._tokenizer.convert_ids_to_tokens(t)
-        return "".join(t.replace("▁", " " if with_sep else "") for t in tokens)
+    def decode(self, t: List[int], skip_special_tokens: bool = True) -> str:
+        return self._tokenizer.decode(
+            t,
+            skip_special_tokens=skip_special_tokens,
+            clean_up_tokenization_spaces=False,
+        )
+
+
+def stream_decode(tokens, tokenizer: Tokenizer):
+    generated = []
+    printed = ""
+    for token in tokens:
+        generated.append(token)
+        text = tokenizer.decode(generated)
+        if text.endswith("\ufffd"):
+            continue
+        delta = text[len(printed) :]
+        if delta:
+            yield delta
+        printed = text
+    if generated:
+        text = tokenizer.decode(generated)
+        if len(text) > len(printed):
+            yield text[len(printed) :]
 
 
 def _relative_position_bucket(
@@ -413,7 +434,7 @@ class T5(nn.Module):
             path = Path(
                 snapshot_download(
                     repo_id=path_or_repo,
-                    allow_patterns=["*.json", "*.safetensors", "*.model"],
+                    allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt"],
                 )
             )
 
@@ -425,7 +446,7 @@ class T5(nn.Module):
         weights = cls.sanitize(weights)
         weights = {k: v.astype(dtype) for k, v in weights.items()}
         model.load_weights(list(weights.items()))
-        return model, Tokenizer(config, "t5-base")
+        return model, Tokenizer(config, str(path))
 
 
 def generate(prompt: str, model: T5, tokenizer: Tokenizer, temp: Optional[float] = 0.0):
@@ -504,19 +525,22 @@ if __name__ == "__main__":
     print("[INFO] Generating with T5...", flush=True)
     print("Input: ", args.prompt, flush=True)
 
-    start = perf_counter_ns()
-    for token, n_tokens in zip(
-        generate(args.prompt, model, tokenizer, args.temp), range(args.max_tokens)
-    ):
-        if token.item() == tokenizer.eos_id:
-            break
-        print(
-            tokenizer.decode([token.item()], with_sep=n_tokens > 0),
-            end="",
-            flush=True,
-        )
+    def iter_tokens():
+        for token, _ in zip(
+            generate(args.prompt, model, tokenizer, args.temp), range(args.max_tokens)
+        ):
+            token_id = token.item()
+            if token_id == tokenizer.eos_id:
+                break
+            tokens.append(token_id)
+            yield token_id
 
-    n_tokens += 1
+    start = perf_counter_ns()
+    tokens = []
+    for text in stream_decode(iter_tokens(), tokenizer):
+        print(text, end="", flush=True)
+
+    n_tokens = len(tokens)
     end = perf_counter_ns()
     elapsed = (end - start) / 1.0e9
     print()
