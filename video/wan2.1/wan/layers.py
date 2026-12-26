@@ -14,7 +14,7 @@ from typing import Tuple
 import mlx.core as mx
 import mlx.nn as nn
 
-from .rope import rope_apply
+from .rope import qk_norm_rope
 
 
 # Compiled to fuse x + y * gate into a single Metal kernel (hot path).
@@ -48,17 +48,8 @@ class WanSelfAttention(nn.Module):
         n, d = self.num_heads, self.head_dim
 
         qkv = self.qkv(x)
-        q, k, v = mx.split(qkv, 3, axis=-1)
-
-        q = self.norm_q(q)
-        k = self.norm_k(k)
-
-        q = q.reshape(B, L, n, d)
-        k = k.reshape(B, L, n, d)
-        v = v.reshape(B, L, n, d)
-
-        q = rope_apply(q, grid_sizes, self.head_dim)
-        k = rope_apply(k, grid_sizes, self.head_dim)
+        q, k = qk_norm_rope(qkv, self.norm_q, self.norm_k, grid_sizes, d)
+        v = qkv[..., 2 * self.dim :].reshape(B, L, n, d)
 
         q = q.transpose(0, 2, 1, 3)
         k = k.transpose(0, 2, 1, 3)
