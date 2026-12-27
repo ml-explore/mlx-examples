@@ -10,7 +10,7 @@ from t5 import DenseActivation
 
 class TestDenseActivation(unittest.TestCase):
     def test_ungated_relu_checkpoints(self):
-        for config in ({}, {"feed_forward_proj": "relu"}):
+        for config in ({}, {"feed_forward_proj": None}, {"feed_forward_proj": "relu"}):
             with self.subTest(config=config):
                 layer = DenseActivation(SimpleNamespace(d_model=2, d_ff=2, **config))
                 layer.load_weights([("wi.weight", mx.eye(2)), ("wo.weight", mx.eye(2))])
