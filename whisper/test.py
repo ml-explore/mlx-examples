@@ -3,12 +3,17 @@
 import json
 import os
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
+from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import mlx.core as mx
 import mlx_whisper
 import mlx_whisper.audio as audio
+import mlx_whisper.cli as cli
 import mlx_whisper.decoding as decoding
 import mlx_whisper.load_models as load_models
 import numpy as np
@@ -438,6 +443,31 @@ class TestWhisper(unittest.TestCase):
 
         # Randomly check a couple of segments
         check_words(result["segments"][0]["words"], expected_0)
+
+
+class TestCLI(unittest.TestCase):
+    def run_cli(self, *inputs):
+        with TemporaryDirectory() as output_dir:
+            argv = ["mlx_whisper", *inputs, "-o", output_dir, "--verbose", "False"]
+            with patch("sys.argv", argv):
+                with redirect_stderr(StringIO()), redirect_stdout(StringIO()):
+                    return cli.main()
+
+    def test_success(self):
+        with patch.object(cli, "transcribe", return_value={"segments": []}):
+            self.assertEqual(self.run_cli("ok.wav"), 0)
+
+    def test_failure_does_not_skip_remaining_inputs(self):
+        results = [RuntimeError("bad audio"), {"segments": []}]
+        with patch.object(cli, "transcribe", side_effect=results) as transcribe:
+            self.assertEqual(self.run_cli("bad.wav", "ok.wav"), 1)
+            self.assertEqual(transcribe.call_count, 2)
+
+    @patch.object(cli, "get_writer")
+    def test_writer_failure(self, get_writer):
+        get_writer.return_value.side_effect = OSError("disk full")
+        with patch.object(cli, "transcribe", return_value={"segments": []}):
+            self.assertEqual(self.run_cli("ok.wav"), 1)
 
 
 class TestAudio(unittest.TestCase):
