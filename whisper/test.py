@@ -11,6 +11,7 @@ import mlx_whisper
 import mlx_whisper.audio as audio
 import mlx_whisper.decoding as decoding
 import mlx_whisper.load_models as load_models
+import mlx_whisper.timing as timing
 import numpy as np
 import torch
 from convert import convert, load_torch_model, quantize
@@ -438,6 +439,14 @@ class TestWhisper(unittest.TestCase):
 
         # Randomly check a couple of segments
         check_words(result["segments"][0]["words"], expected_0)
+
+
+class TestTiming(unittest.TestCase):
+    def test_dtw_tied_minimum(self):
+        # The diagonal and upper predecessors tie at zero. Going left costs one.
+        costs = np.array([[0, 0], [1, 0]], dtype=np.float32)
+        rows, cols = timing.dtw(costs)
+        self.assertEqual(costs[rows, cols].sum(), 0)
 
 
 class TestAudio(unittest.TestCase):
