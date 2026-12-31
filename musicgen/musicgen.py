@@ -170,7 +170,7 @@ def top_k_sampling(
 
     # select the top K tokens in probability
     top_probs = mx.where(
-        sorted_probs > prob_threshold,
+        sorted_probs >= prob_threshold,
         sorted_probs,
         0,
     )
